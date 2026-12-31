@@ -18,6 +18,8 @@ export type ConditionOf<TItem> = TItem extends unknown
 /** An index to create: a property, or a property with indexes inside it. */
 export type Head<TItem> = KeyOf<TItem> | Node<KeyOf<TItem>>;
 
+type Filed = { [key in PropertyKey]: any };
+
 export type Branch<TItem extends { [key in PropertyKey]: any } = any> = Map<
   PropertyKey,
   Map<PropertyKey, Set<TItem> | Hydreigon<TItem, any>>
@@ -31,11 +33,15 @@ export class Hydreigon<
   protected _branch: Branch<TItem> = new Map();
   protected _branchMap?: Map<PropertyKey, Head<TItem>[]>;
   protected _compareFn?: (a: TItem, b: TItem) => number;
-  // The value each item was filed under, one per head. An item can be mutated
-  // after it was added, so its current values may not lead to its old buckets.
-  protected _filed = new Map<TItem, any[]>();
-  // Items were added since the last sort. Sorting waits until the order is read.
-  protected _unsorted = false;
+  // The values each item was filed under. An item can be mutated after it was
+  // added, so its current values may not lead to its old buckets. Only the
+  // outermost indexer fills this; the ones inside are handed the values.
+  protected _filed = new Map<TItem, Filed>();
+  protected _keys?: PropertyKey[];
+  // The sets that got items since they were last sorted, shared with the
+  // indexers inside. Each is sorted when it is read, so that a change only
+  // costs the slices that are looked at.
+  protected _unsorted = new Set<Set<TItem>>();
 
   constructor(...heads: Head<TItem>[]) {
     heads.forEach((head) => {
@@ -64,8 +70,8 @@ export class Hydreigon<
   items(returnArray: true): TItem[];
   items(returnArray?: false): Set<TItem>;
   items(returnArray = false) {
-    this.ensureSorted();
-    return returnArray ? [...this._items] : new Set(this._items);
+    const items = this.sorted(this._items);
+    return returnArray ? [...items] : new Set(items);
   }
 
   get size() {
@@ -76,10 +82,46 @@ export class Hydreigon<
     items.forEach((item) => {
       this.internalAdd(item);
     });
-    if (this._compareFn) this._unsorted = true;
   }
 
-  protected internalAdd(item: TItem) {
+  // The properties of all heads, at any depth.
+  protected keys() {
+    if (!this._keys) {
+      const keys = new Set<PropertyKey>(this._branch.keys());
+      const collect = (heads: Head<TItem>[]) => {
+        heads.forEach((head) => {
+          if (typeof head === 'object') {
+            keys.add(head.index);
+            if (head.branch) collect(head.branch);
+          } else {
+            keys.add(head);
+          }
+        });
+      };
+      this._branchMap?.forEach(collect);
+      this._keys = [...keys];
+    }
+    return this._keys;
+  }
+
+  protected put(items: Set<TItem>, item: TItem) {
+    items.add(item);
+    if (this._compareFn && items.size > 1) this._unsorted.add(items);
+  }
+
+  protected sorted(items: Set<TItem>) {
+    if (this._unsorted.has(items)) {
+      const arr = [...items].sort(this._compareFn);
+      items.clear();
+      arr.forEach((item) => {
+        items.add(item);
+      });
+      this._unsorted.delete(items);
+    }
+    return items;
+  }
+
+  protected internalAdd(item: TItem, filed?: Filed) {
     if (this._items.has(item)) {
       if (process.env.NODE_ENV === 'development') {
         console.warn('[Hydreigon] The added item already exists.');
@@ -87,28 +129,32 @@ export class Hydreigon<
       return;
     }
 
-    this._items.add(item);
-    const values: any[] = [];
-    this._filed.set(item, values);
+    this.put(this._items, item);
+    if (!filed) {
+      filed = {} as Filed;
+      for (const key of this.keys()) filed[key] = item[key];
+      this._filed.set(item, filed);
+    }
+    const values = filed;
 
     this._branch.forEach((map, index) => {
-      const value = item[index];
-      values.push(value);
+      const value = values[index];
       const items = map.get(value);
       if (!items) {
         const heads = this._branchMap?.get(index);
         if (heads) {
           const indexer = new Hydreigon<TItem, any>(...heads);
-          indexer.sort = this._compareFn;
-          indexer.internalAdd(item);
+          indexer._compareFn = this._compareFn;
+          indexer._unsorted = this._unsorted;
+          indexer.internalAdd(item, values);
           map.set(value, indexer);
         } else {
           map.set(value, new Set([item]));
         }
       } else if (items instanceof Set) {
-        items.add(item);
+        this.put(items, item);
       } else {
-        items.internalAdd(item);
+        items.internalAdd(item, values);
       }
     });
   }
@@ -119,7 +165,7 @@ export class Hydreigon<
     });
   }
 
-  protected internalDelete(item: TItem) {
+  protected internalDelete(item: TItem, filed = this._filed.get(item)) {
     if (!this._items.has(item)) {
       if (process.env.NODE_ENV === 'development') {
         console.warn('[Hydreigon] The removed item does not exist.');
@@ -128,18 +174,18 @@ export class Hydreigon<
     }
 
     this._items.delete(item);
-    // Same order as the heads, see internalAdd.
-    const values = this._filed.get(item)?.values();
     this._filed.delete(item);
 
-    this._branch.forEach((map) => {
-      const value = values?.next().value;
+    this._branch.forEach((map, index) => {
+      const value = filed?.[index];
       const items = map.get(value);
       /* v8 ignore next */
       if (!items) throw report(pkgName);
-      items.delete(item);
+      if (items instanceof Set) items.delete(item);
+      else items.internalDelete(item, filed);
       if (items.size === 0) {
         map.delete(value);
+        this._unsorted.delete(items instanceof Set ? items : items._items);
       }
     });
   }
@@ -147,8 +193,8 @@ export class Hydreigon<
   search(returnArray: true, ...conditions: TCondition[]): TItem[];
   search(returnArray: false, ...conditions: TCondition[]): Set<TItem>;
   search(returnArray: boolean, ...conditions: TCondition[]) {
-    this.ensureSorted();
-    const items = this.internalSearch(conditions.concat(), false);
+    const found = this.internalSearch(conditions.concat(), false);
+    const items = found && this.sorted(found);
     if (returnArray) {
       return items ? [...items] : [];
     } else {
@@ -231,7 +277,7 @@ export class Hydreigon<
   }
   set sort(compareFn: ((a: TItem, b: TItem) => number) | undefined) {
     if (this._compareFn === compareFn) return;
-    this.ensureSorted();
+    this.sorted(this._items);
     this._compareFn = compareFn;
 
     this.refresh();
@@ -242,21 +288,17 @@ export class Hydreigon<
       this.internalDelete(item);
       this.internalAdd(item);
     });
-    if (this._compareFn) this._unsorted = true;
-  }
-
-  protected ensureSorted() {
-    if (this._unsorted) this.refresh();
   }
 
   refresh() {
-    if (this._items.size > 1) {
-      const arr = [...this._items].sort(this._compareFn);
-      this.clear();
-      arr.forEach((item) => {
-        this.internalAdd(item);
-      });
-    }
+    const arr = [...this._items];
+    if (this._compareFn) arr.sort(this._compareFn);
+    this.clear();
+    arr.forEach((item) => {
+      this.internalAdd(item);
+    });
+    // Added in order, so there is nothing left to sort.
+    this._unsorted.clear();
   }
 
   clear() {
@@ -272,7 +314,7 @@ export class Hydreigon<
     });
     this._items.clear();
     this._filed.clear();
-    this._unsorted = false;
+    this._unsorted.clear();
   }
 
   dispose() {

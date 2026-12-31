@@ -33,6 +33,7 @@ function unprotect<IItem extends { [key in PropertyKey]: any } = any>(
     _items: Set<IItem>;
     _branch: Branch<IItem>;
     _branchMap?: Map<PropertyKey, (PropertyKey | Node)[]>;
+    _unsorted: Set<Set<IItem>>;
   };
 }
 
@@ -691,8 +692,116 @@ describe('Hydreigon', () => {
 
       compare.mockClear();
       indexer.search(true, ['kind', 'a']);
-      indexer.items(true);
       expect(compare).not.toBeCalled();
+    });
+
+    it('only sorts the slice that is read after a change', () => {
+      const compare = vi.fn(
+        (a: { no: number }, b: { no: number }) => a.no - b.no,
+      );
+      const items = Array.from({ length: 1000 }, (_, no) => ({
+        no,
+        kind: no % 100, // 10 items each
+      }));
+      const indexer = new Hydreigon<(typeof items)[0]>('kind');
+      indexer.sort = compare;
+      indexer.add(...items);
+      for (let kind = 0; kind < 100; kind++) {
+        indexer.search(true, ['kind', kind]);
+      }
+
+      compare.mockClear();
+      items[0].no = 2000;
+      items[0].kind = 1;
+      indexer.readd(items[0]);
+      const found = indexer.search(true, ['kind', 1]);
+      expect(found).toHaveLength(11);
+      expect(found[10]).toBe(items[0]);
+      expect(indexer.search(true, ['kind', 0])).toHaveLength(9);
+      expect(compare.mock.calls.length).toBeLessThan(100);
+    });
+
+    it('sorts nested buckets that existed before sort was set', () => {
+      const { item3, item4 } = makeItems(); // both in G3
+      const indexer = makeIndexer();
+      indexer.add(item3);
+      indexer.sort = (a, b) => b.no - a.no;
+      indexer.add(item4);
+
+      expectedSearch(indexer, [['group', 'G3']], [item4, item3]);
+    });
+
+    it('does not sort for searchSize() and searchHas()', () => {
+      const { item1, item2 } = makeItems(); // both in E1
+      const compare = vi.fn((a: Item, b: Item) => a.no - b.no);
+      const indexer = makeIndexer();
+      indexer.sort = compare;
+      indexer.add(item1, item2);
+
+      expect(indexer.searchSize(['event', 'E1'])).toBe(2);
+      expect(indexer.searchHas(item1, ['event', 'E1'])).toBe(true);
+      expect(compare).not.toBeCalled();
+    });
+
+    it('does not sort again after refresh', () => {
+      const { item1, item2, item3, item4 } = makeItems();
+      const compare = vi.fn((a: Item, b: Item) => b.no - a.no);
+      const indexer = makeIndexer();
+      indexer.sort = compare;
+      indexer.add(item1, item2, item3, item4);
+      indexer.refresh();
+
+      compare.mockClear();
+      expectedItems(indexer, [item4, item3, item2, item1]);
+      expectedSearch(indexer, [['group', 'G3']], [item4, item3]);
+      expect(compare).not.toBeCalled();
+    });
+
+    it('keeps nothing of buckets that became empty before they were read', () => {
+      const { item3, item4 } = makeItems(); // both in G3
+      const indexer = makeIndexer();
+      indexer.sort = (a, b) => b.no - a.no;
+      indexer.add(item3, item4);
+      indexer.items();
+      indexer.delete(item3, item4);
+
+      expect(unprotect(indexer)._unsorted.size).toBe(0);
+    });
+
+    it('sorts again after the compare fn has thrown', () => {
+      const { item1, item2 } = makeItems();
+      const indexer = makeIndexer();
+      let broken = true;
+      indexer.sort = (a, b) => {
+        if (broken) throw new Error('broken');
+        return b.no - a.no;
+      };
+      indexer.add(item1, item2);
+
+      expect(() => indexer.items()).toThrow('broken');
+      broken = false;
+      expectedItems(indexer, [item2, item1]);
+    });
+
+    it('refresh files a single item under its new value too', () => {
+      const { item1 } = makeItems();
+      const indexer = makeIndexer();
+      indexer.add(item1);
+      item1.event = 'E9';
+      indexer.refresh();
+
+      expectedSearch(indexer, [['event', 'E1']], []);
+      expectedSearch(indexer, [['event', 'E9']], [item1]);
+    });
+
+    it('refresh keeps the order when there is no compare fn', () => {
+      const make = (name: string) => ({ name, toString: () => name });
+      const b = make('b');
+      const a = make('a');
+      const indexer = new Hydreigon<ReturnType<typeof make>>('name');
+      indexer.add(b, a);
+      indexer.refresh();
+      expect(indexer.items(true)).toEqual([b, a]);
     });
 
     it('keeps the sorted order of added items when sort is cleared', () => {
