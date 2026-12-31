@@ -20,6 +20,9 @@ export class Hydreigon<
   protected _branch: Branch<TItem> = new Map();
   protected _branchMap?: Map<PropertyKey, (PropertyKey | Node)[]>;
   protected _compareFn?: (a: TItem, b: TItem) => number;
+  // The value each item was filed under, one per head. An item can be mutated
+  // after it was added, so its current values may not lead to its old buckets.
+  protected _filed = new Map<TItem, any[]>();
 
   constructor(...heads: (PropertyKey | Node)[]) {
     heads.forEach((head) => {
@@ -72,9 +75,12 @@ export class Hydreigon<
     }
 
     this._items.add(item);
+    const values: any[] = [];
+    this._filed.set(item, values);
 
     this._branch.forEach((map, index) => {
       const value = item[index];
+      values.push(value);
       const items = map.get(value);
       if (!items) {
         const heads = this._branchMap?.get(index);
@@ -109,9 +115,12 @@ export class Hydreigon<
     }
 
     this._items.delete(item);
+    // Same order as the heads, see internalAdd.
+    const values = this._filed.get(item)?.values();
+    this._filed.delete(item);
 
-    this._branch.forEach((map, index) => {
-      const value = item[index];
+    this._branch.forEach((map) => {
+      const value = values?.next().value;
       const items = map.get(value);
       /* v8 ignore next */
       if (!items) throw report(pkgName);
@@ -243,6 +252,7 @@ export class Hydreigon<
       map.clear();
     });
     this._items.clear();
+    this._filed.clear();
   }
 
   dispose() {

@@ -528,6 +528,83 @@ describe('Hydreigon', () => {
       expectedItems(indexer, [item1, item3, item4, item2]);
     });
 
+    it('moves an item to a value no other item has, via readd', () => {
+      const { item1, item2, item3, item4 } = makeItems();
+      const indexer = makeIndexer();
+      indexer.add(item1, item2, item3, item4);
+
+      item3.event = 'E9';
+      item3.group = 'G9';
+      indexer.readd(item3);
+
+      expect(indexer.size).toBe(4);
+      expectedSearch(indexer, [['event', 'E3']], []);
+      expectedSearch(indexer, [['event', 'E9']], [item3]);
+      expectedSearch(indexer, [['group', 'G3']], [item4]);
+      expectedSearch(
+        indexer,
+        [
+          ['group', 'G9'],
+          ['event', 'E9'],
+        ],
+        [item3],
+      );
+    });
+
+    it('moves an item to a value other items have, leaving the old one', () => {
+      const { item1, item2, item3, item4 } = makeItems();
+      const indexer = makeIndexer();
+      indexer.add(item1, item2, item3, item4);
+
+      item1.event = 'E4';
+      indexer.readd(item1);
+
+      expectedSearch(indexer, [['event', 'E1']], [item2]);
+      expectedSearch(indexer, [['event', 'E4']], [item4, item1]);
+    });
+
+    it('moves an item whose nested value changed but outer one did not', () => {
+      const { item1, item2, item3, item4 } = makeItems();
+      const indexer = makeIndexer();
+      indexer.add(item1, item2, item3, item4);
+
+      item3.event = 'E4';
+      indexer.readd(item3);
+
+      expectedSearch(indexer, [['group', 'G3']], [item4, item3]);
+      expectedSearch(
+        indexer,
+        [
+          ['group', 'G3'],
+          ['event', 'E3'],
+        ],
+        [],
+      );
+      expectedSearch(
+        indexer,
+        [
+          ['group', 'G3'],
+          ['event', 'E4'],
+        ],
+        [item4, item3],
+      );
+    });
+
+    it('deletes an item completely after its indexed values changed', () => {
+      const { item1, item2, item3, item4 } = makeItems();
+      const indexer = makeIndexer();
+      indexer.add(item1, item2, item3, item4);
+
+      item1.event = 'E9'; // no other item has it
+      item1.group = 'G3'; // other items have it
+      indexer.delete(item1);
+
+      expectedItems(indexer, [item2, item3, item4]);
+      expectedSearch(indexer, [['event', 'E1']], [item2]);
+      expectedSearch(indexer, [['group', 'G1']], []);
+      expectedSearch(indexer, [['group', 'G3']], [item3, item4]);
+    });
+
     it('moves re-added items to the end when no compare fn is set', () => {
       const item1 = { no: 1, event: 'E1' };
       const item2 = { no: 2, event: 'E2' };
