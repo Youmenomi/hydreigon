@@ -25,7 +25,8 @@ priority. Hydreigon is the data structure behind that kind of view.
 - **Nested branches** — drill down, e.g. `status → assignee → …`, to any depth.
 - **Sorted** — attach a compare function; items and every bucket stay ordered.
 - **Reference-based** — stores your existing objects; no copies, no surprises.
-- **Type-safe** — search conditions are constrained by your item shape.
+- **Type-safe** — indexes, search conditions and their values are checked against
+  your item shape.
 - **Zero dependencies**, ESM + CJS + IIFE builds, ships its own types.
 
 ## Install
@@ -140,10 +141,31 @@ position is stale.
 
 ### `new Hydreigon<TItem, TCondition?>(...heads)`
 
-`heads: (PropertyKey | { index: PropertyKey; branch?: (PropertyKey | Node)[] })[]`
+`heads: (key | { index: key; branch?: heads })[]`, where `key` is a property of
+`TItem`.
 
-Optional generics: `TItem` is your item shape; `TCondition` constrains the
-allowed `[index, value]` tuples for stricter `search` typing.
+`TItem` is your item shape. Search conditions are derived from it, so a
+misspelled property or a value it cannot have is a compile error:
+
+```ts
+board.search(true, ['status', 'opne']); // ✗ compile error
+```
+
+Whether a property is actually indexed is only checked at run time.
+
+`ConditionOf<TItem>` is the type of a single condition, for conditions that are
+built separately:
+
+```ts
+import type { ConditionOf } from 'hydreigon';
+
+const filters: ConditionOf<Issue>[] = [['status', 'open']];
+if (onlyMine) filters.push(['assignee', me]);
+board.search(true, ...filters);
+```
+
+Pass `TCondition` to allow other `[index, value]` tuples. `[PropertyKey, any]`
+allows everything.
 
 ### `add(...items): void`
 

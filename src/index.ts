@@ -2,23 +2,34 @@ import { report } from './helper';
 
 const pkgName = 'hydreigon';
 
-export type Node = {
-  index: PropertyKey;
-  branch?: (PropertyKey | Node)[];
+export type Node<TKey extends PropertyKey = PropertyKey> = {
+  index: TKey;
+  branch?: (TKey | Node<TKey>)[];
 };
+
+/** The properties of an item. For a union, those of every member. */
+export type KeyOf<TItem> = TItem extends unknown ? keyof TItem : never;
+
+/** The `[property, value]` pairs an item can be searched by. */
+export type ConditionOf<TItem> = TItem extends unknown
+  ? { [TKey in keyof TItem]-?: [TKey, TItem[TKey]] }[keyof TItem]
+  : never;
+
+/** An index to create: a property, or a property with indexes inside it. */
+export type Head<TItem> = KeyOf<TItem> | Node<KeyOf<TItem>>;
 
 export type Branch<TItem extends { [key in PropertyKey]: any } = any> = Map<
   PropertyKey,
-  Map<PropertyKey, Set<TItem> | Hydreigon<TItem>>
+  Map<PropertyKey, Set<TItem> | Hydreigon<TItem, any>>
 >;
 
 export class Hydreigon<
   TItem extends { [key in PropertyKey]: any } = any,
-  TCondition extends [PropertyKey, any] = [PropertyKey, any],
+  TCondition extends [PropertyKey, any] = ConditionOf<TItem>,
 > {
   protected _items = new Set<TItem>();
   protected _branch: Branch<TItem> = new Map();
-  protected _branchMap?: Map<PropertyKey, (PropertyKey | Node)[]>;
+  protected _branchMap?: Map<PropertyKey, Head<TItem>[]>;
   protected _compareFn?: (a: TItem, b: TItem) => number;
   // The value each item was filed under, one per head. An item can be mutated
   // after it was added, so its current values may not lead to its old buckets.
@@ -26,7 +37,7 @@ export class Hydreigon<
   // Items were added since the last sort. Sorting waits until the order is read.
   protected _unsorted = false;
 
-  constructor(...heads: (PropertyKey | Node)[]) {
+  constructor(...heads: Head<TItem>[]) {
     heads.forEach((head) => {
       const index = typeof head === 'object' ? head.index : head;
       const branch = typeof head === 'object' ? head.branch : undefined;
@@ -87,7 +98,7 @@ export class Hydreigon<
       if (!items) {
         const heads = this._branchMap?.get(index);
         if (heads) {
-          const indexer = new Hydreigon(...heads);
+          const indexer = new Hydreigon<TItem, any>(...heads);
           indexer.sort = this._compareFn;
           indexer.internalAdd(item);
           map.set(value, indexer);

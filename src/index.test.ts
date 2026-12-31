@@ -1,4 +1,4 @@
-import { type Branch, Hydreigon, type Node } from './index';
+import { type Branch, type ConditionOf, Hydreigon, type Node } from './index';
 
 // ─── fixtures ──────────────────────────────────────────────────────────────
 // Fresh objects per test: several tests mutate `no`, so they must not be shared.
@@ -46,7 +46,7 @@ function expectedItems<IItem extends { [key in PropertyKey]: any }>(
 
 // Asserts every public read path (Set form, array form, count) for one query.
 function expectedSearch<IItem extends { [key in PropertyKey]: any }>(
-  hydreigon: Hydreigon<IItem>,
+  hydreigon: Hydreigon<IItem, any>,
   conditions: [PropertyKey, any][],
   match: IItem[],
 ) {
@@ -162,6 +162,77 @@ describe('Hydreigon', () => {
         indexer.search(true, ['listener', 'L1']);
         // @ts-expect-error unknown heads are rejected
         indexer.search(true, ['nope', 1]);
+      };
+      expect(_checks).toBeInstanceOf(Function);
+    });
+
+    // Compile-time only, like the one above.
+    type Issue = { status: 'open' | 'closed'; assignee?: string };
+
+    it('derives search conditions from the item by default', () => {
+      const _checks = (board: Hydreigon<Issue>) => {
+        board.search(true, ['status', 'open']);
+        board.search(true, ['assignee', 'amy'], ['status', 'open']);
+        board.search(true, ['assignee', undefined]); // unassigned issues
+        const conditions: ConditionOf<Issue>[] = [['assignee', 'amy']];
+        board.search(true, ...conditions);
+
+        // @ts-expect-error unknown properties are rejected
+        board.search(true, ['statuss', 'open']);
+        // @ts-expect-error so are values the property cannot have
+        board.search(true, ['status', 'opne']);
+        // @ts-expect-error in every condition
+        board.search(true, ['assignee', 'amy'], ['status', 'opne']);
+        // @ts-expect-error a value must belong to its own property
+        board.search(true, ['status', 'amy']);
+        // @ts-expect-error searchSize() checks them too
+        board.searchSize(['statuss', 'open']);
+        // @ts-expect-error and so does searchHas()
+        board.searchHas({ status: 'open' }, ['statuss', 'open']);
+      };
+      expect(_checks).toBeInstanceOf(Function);
+    });
+
+    it('only accepts properties of the item as heads, at any depth', () => {
+      const _checks = () => {
+        new Hydreigon<Issue>('status', {
+          index: 'assignee',
+          branch: [{ index: 'status', branch: ['assignee'] }],
+        });
+
+        // @ts-expect-error plain head
+        new Hydreigon<Issue>('statuss');
+        // @ts-expect-error branch head
+        new Hydreigon<Issue>({ index: 'statuss' });
+        // @ts-expect-error inside a branch
+        new Hydreigon<Issue>({ index: 'status', branch: ['asignee'] });
+        new Hydreigon<Issue>({
+          index: 'status',
+          // @ts-expect-error inside a nested branch
+          branch: [{ index: 'assignee', branch: ['statuss'] }],
+        });
+      };
+      expect(_checks).toBeInstanceOf(Function);
+    });
+
+    it('accepts interfaces, classes, unions and untyped items', () => {
+      interface IssueLike {
+        status: 'open' | 'closed';
+      }
+      class IssueClass {
+        status: 'open' | 'closed' = 'open';
+      }
+      type Bug = { kind: 'bug'; severity: number };
+      type Idea = { kind: 'idea'; votes: number };
+      const _checks = (key: 'status' | 'assignee', value: string) => {
+        new Hydreigon<IssueLike>('status').search(true, ['status', 'open']);
+        new Hydreigon<IssueClass>('status').search(true, ['status', 'open']);
+        // Properties that only some members of the union have.
+        new Hydreigon<Bug | Idea>('severity').search(true, ['severity', 1]);
+        new Hydreigon('anything').search(true, ['anything', value]);
+        // The way out when properties are only known at run time.
+        const loose = new Hydreigon<Issue, [PropertyKey, any]>('status');
+        loose.search(true, [key, value]);
       };
       expect(_checks).toBeInstanceOf(Function);
     });
