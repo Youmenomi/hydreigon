@@ -22,11 +22,17 @@
   "jsdelivr": "./dist/hydreigon.global.js",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/hydreigon.js",
-      "require": "./dist/hydreigon.cjs"
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/hydreigon.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/hydreigon.cjs"
+      }
     }
   },
+  "sideEffects": false,
   "files": [
     "dist"
   ],

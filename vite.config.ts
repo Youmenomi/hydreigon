@@ -1,4 +1,5 @@
 /// <reference types="vitest/config" />
+import { copyFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
 import dts from 'vite-plugin-dts';
@@ -24,6 +25,13 @@ export default defineConfig({
       entryRoot: 'src',
       tsconfigPath: './tsconfig.build.json',
       exclude: ['**/*.test.ts'],
+      // TypeScript treats index.d.ts as ESM, so `require` needs its own copy.
+      afterBuild: () => {
+        copyFileSync(
+          resolve(__dirname, 'dist/index.d.ts'),
+          resolve(__dirname, 'dist/index.d.cts'),
+        );
+      },
     }),
   ],
   test: {
