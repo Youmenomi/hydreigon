@@ -23,6 +23,8 @@ export class Hydreigon<
   // The value each item was filed under, one per head. An item can be mutated
   // after it was added, so its current values may not lead to its old buckets.
   protected _filed = new Map<TItem, any[]>();
+  // Items were added since the last sort. Sorting waits until the order is read.
+  protected _unsorted = false;
 
   constructor(...heads: (PropertyKey | Node)[]) {
     heads.forEach((head) => {
@@ -51,6 +53,7 @@ export class Hydreigon<
   items(returnArray: true): TItem[];
   items(returnArray?: false): Set<TItem>;
   items(returnArray = false) {
+    this.ensureSorted();
     return returnArray ? [...this._items] : new Set(this._items);
   }
 
@@ -62,8 +65,7 @@ export class Hydreigon<
     items.forEach((item) => {
       this.internalAdd(item);
     });
-    // Sort once after the whole batch instead of on every insertion.
-    if (this._compareFn) this.refresh();
+    if (this._compareFn) this._unsorted = true;
   }
 
   protected internalAdd(item: TItem) {
@@ -134,6 +136,7 @@ export class Hydreigon<
   search(returnArray: true, ...conditions: TCondition[]): TItem[];
   search(returnArray: false, ...conditions: TCondition[]): Set<TItem>;
   search(returnArray: boolean, ...conditions: TCondition[]) {
+    this.ensureSorted();
     const items = this.internalSearch(conditions.concat(), false);
     if (returnArray) {
       return items ? [...items] : [];
@@ -217,6 +220,7 @@ export class Hydreigon<
   }
   set sort(compareFn: ((a: TItem, b: TItem) => number) | undefined) {
     if (this._compareFn === compareFn) return;
+    this.ensureSorted();
     this._compareFn = compareFn;
 
     this.refresh();
@@ -227,7 +231,11 @@ export class Hydreigon<
       this.internalDelete(item);
       this.internalAdd(item);
     });
-    if (this._compareFn) this.refresh();
+    if (this._compareFn) this._unsorted = true;
+  }
+
+  protected ensureSorted() {
+    if (this._unsorted) this.refresh();
   }
 
   refresh() {
@@ -253,6 +261,7 @@ export class Hydreigon<
     });
     this._items.clear();
     this._filed.clear();
+    this._unsorted = false;
   }
 
   dispose() {

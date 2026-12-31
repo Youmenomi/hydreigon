@@ -148,8 +148,9 @@ allowed `[index, value]` tuples for stricter `search` typing.
 ### `add(...items): void`
 
 Adds items, indexing each under all heads. Items are tracked by reference;
-re-adding an item already present is ignored. The batch is sorted once at the
-end when a compare function is set.
+re-adding an item already present is ignored. When a compare function is set,
+sorting waits until the order is next read, so adding items one at a time costs
+no more than adding them together.
 
 ### `delete(...items): void`
 

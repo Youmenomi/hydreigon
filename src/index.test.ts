@@ -605,6 +605,35 @@ describe('Hydreigon', () => {
       expectedSearch(indexer, [['group', 'G3']], [item3, item4]);
     });
 
+    it('sorts once for many separate adds, when the order is first read', () => {
+      const compare = vi.fn(
+        (a: { no: number }, b: { no: number }) => b.no - a.no,
+      );
+      const indexer = new Hydreigon<{ no: number; kind: string }>('kind');
+      indexer.sort = compare;
+      for (let no = 0; no < 200; no++) indexer.add({ no, kind: 'a' });
+
+      const found = indexer.search(true, ['kind', 'a']).map(({ no }) => no);
+      expect(found).toEqual(Array.from({ length: 200 }, (_, i) => 199 - i));
+      // Sorting on every add would take more than 200 * 100 comparisons.
+      expect(compare.mock.calls.length).toBeLessThan(200 * 10);
+
+      compare.mockClear();
+      indexer.search(true, ['kind', 'a']);
+      indexer.items(true);
+      expect(compare).not.toBeCalled();
+    });
+
+    it('keeps the sorted order of added items when sort is cleared', () => {
+      const { item1, item2, item3 } = makeItems();
+      const indexer = makeIndexer();
+      indexer.sort = (a, b) => b.no - a.no;
+      indexer.add(item1, item3, item2);
+
+      indexer.sort = undefined;
+      expectedItems(indexer, [item3, item2, item1]);
+    });
+
     it('moves re-added items to the end when no compare fn is set', () => {
       const item1 = { no: 1, event: 'E1' };
       const item2 = { no: 2, event: 'E2' };
